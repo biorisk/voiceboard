@@ -24,7 +24,8 @@ object ModelManifest {
         val version = json.optInt("version", -1)
         require(version == VERSION) { "Unsupported model manifest version: $version" }
         val backend = json.requiredString("backend")
-        require(backend == "whisper" || backend == "nemo_ctc" || backend == "canary" || backend == "streaming_transducer") {
+        require(backend == "whisper" || backend == "nemo_ctc" || backend == "canary" || backend == "cohere_transcribe" ||
+            backend == "streaming_transducer") {
             "Unsupported model backend: $backend"
         }
         val files = json.optJSONObject("files")

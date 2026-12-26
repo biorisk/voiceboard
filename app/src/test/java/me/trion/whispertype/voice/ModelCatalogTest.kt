@@ -81,6 +81,19 @@ class ModelCatalogTest {
         assertEquals("en", spec.languagePolicy.effectiveLanguage(""))
     }
 
+    @Test
+    fun `every catalog entry survives the installed manifest round trip`() {
+        for (spec in ModelCatalog.entries) {
+            val directory = java.nio.file.Files.createTempDirectory("manifest").toFile()
+            try {
+                ModelManifest.write(directory, spec, "generation")
+                assertEquals(spec.layout, ModelManifest.read(directory).spec.layout)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
     private fun ModelSpec.requiredPathsDeclared(): Boolean =
         artifacts.map { it.path }.containsAll(layout.requiredPaths)
 
