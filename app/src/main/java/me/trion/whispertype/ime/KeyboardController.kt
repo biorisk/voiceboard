@@ -1478,6 +1478,14 @@ class KeyboardController(
             VoiceCommand.NewLine -> typeVoiceBlock(ic, "\n")
             VoiceCommand.Space -> typeVoiceBlock(ic, " ")
             VoiceCommand.Enter -> pressEnter(ic)
+            is VoiceCommand.Edit -> ic.performContextMenuAction(
+                when (command.action) {
+                    VoiceCommand.Action.SELECT_ALL -> android.R.id.selectAll
+                    VoiceCommand.Action.COPY -> android.R.id.copy
+                    VoiceCommand.Action.CUT -> android.R.id.cut
+                    VoiceCommand.Action.PASTE -> android.R.id.paste
+                },
+            )
             VoiceCommand.Undo -> {
                 val last = voiceBlocks.removeLastOrNull()
                 // Only what is still right before the cursor, so nothing else is deleted.

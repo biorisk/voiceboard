@@ -16,6 +16,15 @@ class VoiceCommandsTest {
     }
 
     @Test
+    fun `editing words are commands only on their own`() {
+        assertEquals(VoiceCommand.Edit(VoiceCommand.Action.SELECT_ALL), VoiceCommands.match("Select all."))
+        assertEquals(VoiceCommand.Edit(VoiceCommand.Action.COPY), VoiceCommands.match("Copy."))
+        assertEquals(VoiceCommand.Edit(VoiceCommand.Action.CUT), VoiceCommands.match("Cut"))
+        assertEquals(VoiceCommand.Edit(VoiceCommand.Action.PASTE), VoiceCommands.match("Paste!"))
+        assertNull(VoiceCommands.match("Copy that."))
+    }
+
+    @Test
     fun `leaves dictation alone`() {
         assertNull(VoiceCommands.match("At the store."))
         assertNull(VoiceCommands.match("Up to you"))

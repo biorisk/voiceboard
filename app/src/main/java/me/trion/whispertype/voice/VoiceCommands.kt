@@ -17,6 +17,11 @@ sealed class VoiceCommand {
 
     object Undo : VoiceCommand()
 
+    /** Asked of the text field itself, as its own menu would. */
+    data class Edit(val action: Action) : VoiceCommand()
+
+    enum class Action { SELECT_ALL, COPY, CUT, PASTE }
+
     data class Press(val key: Key, val count: Int = 1) : VoiceCommand()
 
     enum class Key { BACKSPACE, LEFT, RIGHT, UP, DOWN, HOME, END }
@@ -60,6 +65,10 @@ object VoiceCommands {
         "hit enter" to VoiceCommand.Enter,
         "space" to VoiceCommand.Space,
         "undo" to VoiceCommand.Undo,
+        "select all" to VoiceCommand.Edit(VoiceCommand.Action.SELECT_ALL),
+        "copy" to VoiceCommand.Edit(VoiceCommand.Action.COPY),
+        "cut" to VoiceCommand.Edit(VoiceCommand.Action.CUT),
+        "paste" to VoiceCommand.Edit(VoiceCommand.Action.PASTE),
         "home" to VoiceCommand.Press(VoiceCommand.Key.HOME),
         "end" to VoiceCommand.Press(VoiceCommand.Key.END),
     )
