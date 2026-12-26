@@ -121,6 +121,10 @@ class SettingsActivity : AppCompatActivity() {
             override fun onStartTrackingTouch(bar: android.widget.SeekBar) = Unit
             override fun onStopTrackingTouch(bar: android.widget.SeekBar) = Unit
         })
+        findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_auto_listen).apply {
+            isChecked = prefs.autoListen
+            setOnCheckedChangeListener { _, checked -> prefs.autoListen = checked }
+        }
         findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_auto_space).apply {
             isChecked = prefs.autoSpace
             setOnCheckedChangeListener { _, checked -> prefs.autoSpace = checked }

@@ -23,6 +23,7 @@
     <string name="pref_haptic">Haptic feedback</string>
     <string name="pref_short_pause">Short pause, ms: show the text so far</string>
     <string name="pref_long_pause">Long pause, ms: lock the text in (not used by Nemotron)</string>
+    <string name="pref_auto_listen">Start listening when a text box opens</string>
     <string name="pref_auto_space">Auto-space after dictation</string>
     <string name="pref_incognito">Incognito (no word learning or clipboard capture)</string>
     <string name="pref_double_space">Double-space period</string>

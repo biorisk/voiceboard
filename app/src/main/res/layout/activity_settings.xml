@@ -429,6 +429,11 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
                 <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/switch_auto_listen"
+                    style="@style/SettingsSwitch"
+                    android:text="@string/pref_auto_listen" />
+
+                <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/switch_auto_space"
                     style="@style/SettingsSwitch"
                     android:text="@string/pref_auto_space" />

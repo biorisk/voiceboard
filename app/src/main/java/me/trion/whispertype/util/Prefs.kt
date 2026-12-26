@@ -81,6 +81,11 @@ class Prefs(context: Context) {
         get() = prefs.getInt(KEY_LONG_PAUSE_MS, DEFAULT_LONG_PAUSE_MS).coerceIn(200, 10_000)
         set(value) = prefs.edit().putInt(KEY_LONG_PAUSE_MS, value).apply()
 
+    /** Start voice typing by itself when a text box opens. */
+    var autoListen: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_LISTEN, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_LISTEN, value).apply()
+
     var autoSpace: Boolean
         get() = prefs.getBoolean(KEY_AUTO_SPACE, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_SPACE, value).apply()
@@ -163,6 +168,7 @@ class Prefs(context: Context) {
         const val KEY_SWIPE_TYPING = "swipe_typing"
         const val KEY_BLOCK_OFFENSIVE = "block_offensive"
         const val KEY_AUTO_SPACE = "auto_space"
+        const val KEY_AUTO_LISTEN = "auto_listen"
         const val KEY_SHORT_PAUSE_MS = "short_pause_ms"
         const val KEY_LONG_PAUSE_MS = "long_pause_ms"
         const val DEFAULT_SHORT_PAUSE_MS = 300

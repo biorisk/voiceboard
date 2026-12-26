@@ -98,6 +98,9 @@ class LocalAsrEngine(private val context: Context) {
      */
     fun loadedStreamingEngine(): SherpaStreamingEngine? = engine as? SherpaStreamingEngine
 
+    /** A model is in memory. Doesn't take the engine lock, so it never waits for a load. */
+    fun isLoaded(): Boolean = engine != null
+
     fun currentModelTitle(): String {
         val id = prefs.activeModelId
         return downloader.modelSpec(id)?.title ?: "Imported model"

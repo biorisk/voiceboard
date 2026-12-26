@@ -140,7 +140,7 @@ class WhisperKeyboardService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         capturePrimaryClip()
-        controller?.onStartInput()
+        controller?.onStartInput(restarting)
         controller?.onClipboardChanged()
     }
 

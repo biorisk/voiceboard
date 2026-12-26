@@ -223,7 +223,7 @@ class KeyboardController(
         refreshSuggestions()
     }
 
-    fun onStartInput() {
+    fun onStartInput(restarting: Boolean = false) {
         autoCapCancelled = false
         lastSwipeWord = null
         // A field can turn into a password field in place (restartInput): stop
@@ -241,6 +241,13 @@ class KeyboardController(
         refreshKeyLabels()
         refreshSuggestions()
         incognitoGlyph.visibility = if (isPrivate()) View.VISIBLE else View.GONE
+        // A restart of the same field leaves the microphone as the user last set it.
+        // Never by itself in a password field, or where there is no text to type into.
+        if (prefs.autoListen && !restarting && !isListening && !isTranscribing &&
+            !isPasswordField() && (editorInfoProvider()?.inputType ?: 0) != 0
+        ) {
+            startListening()
+        }
     }
 
     fun onFinishInput() {
@@ -1351,7 +1358,7 @@ class KeyboardController(
         // The model (~650 MB) loads on the first mic press and stays warm for a
         // while after the last dictation; audio is held while it loads.
         mainHandler.removeCallbacks(releaseIdleModel)
-        val loading = vadModel == null && asr.loadedStreamingEngine() == null
+        val loading = if (vadModel == null) asr.loadedStreamingEngine() == null else !asr.isLoaded()
         liveLoading = loading
         lateinit var session: DictationStream
         val callbacks = LiveCallbacks(
@@ -1436,7 +1443,10 @@ class KeyboardController(
         val maxClipMs = asr.currentMaxSegmentMs()
         val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
         // Load now, so the first pause doesn't wait for it.
-        worker.execute { asr.ensureLoaded()?.let(callbacks.onError) }
+        worker.execute {
+            val error = asr.ensureLoaded()
+            if (error == null) callbacks.onReady() else callbacks.onError(error)
+        }
         return PauseTranscriber(
             detector = SileroSpeechDetector(vadModel, maxClipMs / 1000f - 1f, minSilenceSeconds = short / 1000f),
             shortPauseMs = short,
