@@ -461,6 +461,12 @@
                     android:maxLength="5"
                     android:textColor="@color/on_surface" />
 
+                <TextView
+                    android:id="@+id/memory_report"
+                    style="@style/SettingsNote"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="12dp" />
+
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
         </LinearLayout>

@@ -2,6 +2,7 @@ package me.trion.whispertype.voice
 
 import android.content.Context
 import android.util.Log
+import me.trion.whispertype.util.MemoryReport
 import me.trion.whispertype.util.Prefs
 import java.io.File
 import java.util.Collections
@@ -136,7 +137,8 @@ class LocalAsrEngine(private val context: Context) {
     /** Transcribes audio held in memory; "" when nothing was said. Throws if no model loads. */
     fun transcribeSamples(samples: FloatArray, sampleRate: Int = 16_000): String = synchronized(engineLock) {
         ensureLoaded()?.let { error(it) }
-        engine!!.transcribe(samples, sampleRate)
+        val loaded = engine!!
+        MemoryReport.measure { loaded.transcribe(samples, sampleRate) }
     }
 
     fun release() = synchronized(engineLock) {

@@ -372,7 +372,15 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun showMemory() {
+        findViewById<android.widget.TextView>(R.id.memory_report).apply {
+            text = me.trion.whispertype.util.MemoryReport.text()
+            setOnClickListener { showMemory() }
+        }
+    }
+
     private fun refreshUi() {
+        showMemory()
         refreshModelPicker()
         val selected = selectedModel()
         val active = prefs.activeModelId
