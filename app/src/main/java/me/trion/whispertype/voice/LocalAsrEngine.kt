@@ -133,6 +133,12 @@ class LocalAsrEngine(private val context: Context) {
         }
     }
 
+    /** Transcribes audio held in memory; "" when nothing was said. Throws if no model loads. */
+    fun transcribeSamples(samples: FloatArray, sampleRate: Int = 16_000): String = synchronized(engineLock) {
+        ensureLoaded()?.let { error(it) }
+        engine!!.transcribe(samples, sampleRate)
+    }
+
     fun release() = synchronized(engineLock) {
         engine?.release()
         engine = null

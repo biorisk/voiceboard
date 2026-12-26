@@ -71,6 +71,16 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_AUTOFILL_SUGGESTIONS, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTOFILL_SUGGESTIONS, value).apply()
 
+    /** Dictation: a pause this long shows the text so far. */
+    var shortPauseMs: Int
+        get() = prefs.getInt(KEY_SHORT_PAUSE_MS, DEFAULT_SHORT_PAUSE_MS).coerceIn(100, 3_000)
+        set(value) = prefs.edit().putInt(KEY_SHORT_PAUSE_MS, value).apply()
+
+    /** Dictation: a pause this long locks the text in. */
+    var longPauseMs: Int
+        get() = prefs.getInt(KEY_LONG_PAUSE_MS, DEFAULT_LONG_PAUSE_MS).coerceIn(200, 10_000)
+        set(value) = prefs.edit().putInt(KEY_LONG_PAUSE_MS, value).apply()
+
     var autoSpace: Boolean
         get() = prefs.getBoolean(KEY_AUTO_SPACE, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_SPACE, value).apply()
@@ -153,6 +163,10 @@ class Prefs(context: Context) {
         const val KEY_SWIPE_TYPING = "swipe_typing"
         const val KEY_BLOCK_OFFENSIVE = "block_offensive"
         const val KEY_AUTO_SPACE = "auto_space"
+        const val KEY_SHORT_PAUSE_MS = "short_pause_ms"
+        const val KEY_LONG_PAUSE_MS = "long_pause_ms"
+        const val DEFAULT_SHORT_PAUSE_MS = 300
+        const val DEFAULT_LONG_PAUSE_MS = 900
         const val KEY_INCOGNITO = "incognito"
         const val KEY_DOUBLE_SPACE_PERIOD = "double_space_period"
         const val KEY_SENTENCE_CAPS = "sentence_caps"

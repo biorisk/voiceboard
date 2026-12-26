@@ -125,6 +125,21 @@ class SettingsActivity : AppCompatActivity() {
             isChecked = prefs.autoSpace
             setOnCheckedChangeListener { _, checked -> prefs.autoSpace = checked }
         }
+        fun pauseField(id: Int, value: Int, save: (Int) -> Unit) {
+            findViewById<android.widget.EditText>(id).apply {
+                setText(value.toString())
+                addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: android.text.Editable?) {
+                        // Saved as typed; out-of-range values are clamped when read.
+                        s?.toString()?.toIntOrNull()?.let(save)
+                    }
+                })
+            }
+        }
+        pauseField(R.id.short_pause_ms, prefs.shortPauseMs) { prefs.shortPauseMs = it }
+        pauseField(R.id.long_pause_ms, prefs.longPauseMs) { prefs.longPauseMs = it }
         findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_incognito).apply {
             isChecked = prefs.incognito
             setOnCheckedChangeListener { _, checked -> prefs.incognito = checked }

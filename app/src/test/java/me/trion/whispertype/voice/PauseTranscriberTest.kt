@@ -1,0 +1,82 @@
+package me.trion.whispertype.voice
+
+import java.util.concurrent.Executor
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class PauseTranscriberTest {
+    /** Speech and pause ends are set by the test; each accept() is 100 ms of audio. */
+    private class Detector : SpeechDetector {
+        var speech = false
+        var segments = 0
+        override fun accept(samples: FloatArray) = Unit
+        override fun hasSegment() = segments > 0
+        override fun takeSegment() = FloatArray(0)
+        override fun pop() { segments-- }
+        override fun flush() { if (speech) { segments++; speech = false } }
+        override fun reset() { speech = false; segments = 0 }
+        override fun release() = Unit
+        override fun isSpeechDetected() = speech
+    }
+
+    private val detector = Detector()
+    private val texts = mutableListOf<Pair<String, Boolean>>()
+    private var decodes = 0
+    private val transcriber = PauseTranscriber(
+        detector, shortPauseMs = 300, longPauseMs = 900, maxStreamMs = 30_000,
+        transcribe = { "text ${++decodes}" }, worker = Executor { it.run() },
+        onText = { text, final -> texts += text to final }, onError = {}, onFinished = {},
+    )
+
+    private fun feed(times: Int) = repeat(times) { transcriber.accept(ByteArray(3_200), 3_200) }
+
+    private fun say() {
+        detector.speech = true
+        feed(5)
+        detector.speech = false
+        detector.segments = 1
+        feed(1)
+    }
+
+    @Test
+    fun `short pause shows provisional text and long pause locks in the same words`() {
+        say()
+        assertEquals(listOf("text 1" to false), texts)
+        feed(5)
+        assertEquals(1, texts.size)
+        feed(1)
+        assertEquals(listOf("text 1" to false, "text 1" to true), texts)
+        assertEquals(1, decodes)
+    }
+
+    @Test
+    fun `speaking again before the long pause revises the whole text`() {
+        say()
+        say()
+        assertEquals(listOf("text 1" to false, "text 2" to false), texts)
+    }
+
+    @Test
+    fun `stopping mid-sentence transcribes it`() {
+        detector.speech = true
+        feed(5)
+        transcriber.finish()
+        assertEquals(listOf("text 1" to true), texts)
+    }
+
+    @Test
+    fun `silence alone is never transcribed`() {
+        feed(50)
+        transcriber.finish()
+        assertEquals(0, decodes)
+    }
+
+    @Test
+    fun `an edit drops what was being revised`() {
+        say()
+        transcriber.breakStream()
+        feed(20)
+        transcriber.finish()
+        assertEquals(listOf("text 1" to false), texts)
+    }
+}

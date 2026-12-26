@@ -433,6 +433,34 @@
                     style="@style/SettingsSwitch"
                     android:text="@string/pref_auto_space" />
 
+                <TextView
+                    style="@style/SettingsNote"
+                    android:paddingHorizontal="16dp"
+                    android:text="@string/pref_short_pause" />
+                <EditText
+                    android:id="@+id/short_pause_ms"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="12dp"
+                    android:importantForAutofill="no"
+                    android:inputType="number"
+                    android:maxLength="5"
+                    android:textColor="@color/on_surface" />
+
+                <TextView
+                    style="@style/SettingsNote"
+                    android:paddingHorizontal="16dp"
+                    android:text="@string/pref_long_pause" />
+                <EditText
+                    android:id="@+id/long_pause_ms"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="12dp"
+                    android:importantForAutofill="no"
+                    android:inputType="number"
+                    android:maxLength="5"
+                    android:textColor="@color/on_surface" />
+
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
         </LinearLayout>

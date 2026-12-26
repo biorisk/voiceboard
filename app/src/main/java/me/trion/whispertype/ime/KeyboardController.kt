@@ -34,6 +34,9 @@ import me.trion.whispertype.settings.SettingsActivity
 import me.trion.whispertype.util.Prefs
 import me.trion.whispertype.voice.AudioRecorder
 import me.trion.whispertype.voice.LiveTranscriber
+import me.trion.whispertype.voice.SileroSpeechDetector
+import me.trion.whispertype.voice.PauseTranscriber
+import me.trion.whispertype.voice.DictationStream
 import me.trion.whispertype.voice.LocalAsrEngine
 import me.trion.whispertype.voice.SegmentFile
 import me.trion.whispertype.voice.TranscriptPart
@@ -162,13 +165,13 @@ class KeyboardController(
     private var transcribeJob: Job? = null
     private var activePopup: PopupWindow? = null
     private var activeRecording: RecordingSession? = null
-    private var liveSession: LiveTranscriber? = null
+    private var liveSession: DictationStream? = null
     /**
      * The session whose text may still reach the field: the running one, or the
      * one finishing after stop. Cleared on cancel (field left, keyboard hidden),
      * so text decoded or posted late is dropped instead of typed elsewhere.
      */
-    private var liveTextOwner: LiveTranscriber? = null
+    private var liveTextOwner: DictationStream? = null
     /** Leading space / case context for the live phrase being composed, fixed when it starts. */
     private var livePhraseStart: String? = null
     private var liveError: String? = null
@@ -649,6 +652,11 @@ class KeyboardController(
      * a swipe now would take back a character that is no longer the last one.
      */
     private fun beforeEdit() {
+        // Text still being revised is kept as shown, so a key doesn't land inside it.
+        liveSession?.let {
+            it.breakStream()
+            if (it is PauseTranscriber) finishLivePhrase()
+        }
         typeHeldSpace()
         swipe?.touch?.keepAsTap()
         finishPendingSwipe()
@@ -1297,6 +1305,12 @@ class KeyboardController(
             startLive()
             return
         }
+        // Without the speech detector there are no pauses to act on: record, then transcribe.
+        val vadModel = VadAssets.ensureInstalled(context)
+        if (vadModel != null) {
+            startLive(vadModel)
+            return
+        }
         val session = RecordingSession(scope, asr)
         activeRecording = session
         recorder.onSegmentFile = session::offer
@@ -1311,8 +1325,7 @@ class KeyboardController(
         }
         asr.onRecordingStart()
         val maxSegmentMs = asr.currentMaxSegmentMs()
-        val vadModel = VadAssets.ensureInstalled(context)
-        if (!recorder.start(maxSegmentMs, context.cacheDir, vadModel)) {
+        if (!recorder.start(maxSegmentMs, context.cacheDir, null)) {
             session.cancel()
             activeRecording = null
             setStatus(context.getString(R.string.error_mic_permission), warning = false, showStatus = true)
@@ -1327,15 +1340,14 @@ class KeyboardController(
     }
 
     /** Live dictation: words appear (underlined) while speaking and lock in at pauses. */
-    private fun startLive() {
+    private fun startLive(vadModel: java.io.File? = null) {
         // The model (~650 MB) loads on the first mic press and stays warm for a
         // while after the last dictation; audio is held while it loads.
         mainHandler.removeCallbacks(releaseIdleModel)
-        val loading = asr.loadedStreamingEngine() == null
+        val loading = vadModel == null && asr.loadedStreamingEngine() == null
         liveLoading = loading
-        lateinit var session: LiveTranscriber
-        session = LiveTranscriber(
-            asr = asr,
+        lateinit var session: DictationStream
+        val callbacks = LiveCallbacks(
             onText = { text, final ->
                 mainHandler.post { if (liveTextOwner === session) onLiveText(text, final) }
             },
@@ -1370,6 +1382,11 @@ class KeyboardController(
                 }
             },
         )
+        session = if (vadModel == null) {
+            LiveTranscriber(asr, callbacks.onText, callbacks.onReady, callbacks.onError, callbacks.onFinished)
+        } else {
+            pauseTranscriber(vadModel, callbacks)
+        }
         liveSession = session
         liveTextOwner = session
         livePhraseStart = null
@@ -1398,6 +1415,26 @@ class KeyboardController(
             showStatus = true,
         )
         performHaptic()
+    }
+
+    private fun pauseTranscriber(vadModel: java.io.File, callbacks: LiveCallbacks): PauseTranscriber {
+        val short = prefs.shortPauseMs.toLong()
+        val long = prefs.longPauseMs.toLong().coerceAtLeast(short)
+        val maxStreamMs = asr.currentMaxSegmentMs()
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        // Load now, so the first pause doesn't wait for it.
+        worker.execute { asr.ensureLoaded()?.let(callbacks.onError) }
+        return PauseTranscriber(
+            detector = SileroSpeechDetector(vadModel, maxStreamMs / 1000f - 1f, minSilenceSeconds = short / 1000f),
+            shortPauseMs = short,
+            longPauseMs = long,
+            maxStreamMs = maxStreamMs,
+            transcribe = { asr.transcribeSamples(it) },
+            worker = worker,
+            onText = callbacks.onText,
+            onError = callbacks.onError,
+            onFinished = callbacks.onFinished,
+        )
     }
 
     private fun scheduleModelRelease() {
@@ -2021,6 +2058,13 @@ class KeyboardController(
     }
 
 }
+
+private class LiveCallbacks(
+    val onText: (String, Boolean) -> Unit,
+    val onReady: () -> Unit = {},
+    val onError: (String) -> Unit,
+    val onFinished: () -> Unit,
+)
 
 private class RecordingSession(
     scope: CoroutineScope,

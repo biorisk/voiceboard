@@ -40,6 +40,7 @@ class SileroSpeechDetector(
     modelFile: File,
     maxSpeechSeconds: Float,
     sampleRate: Int = 16_000,
+    minSilenceSeconds: Float = MIN_SILENCE_SECONDS,
 ) : SpeechDetector {
     private val vad = Vad(
         assetManager = null,
@@ -47,7 +48,7 @@ class SileroSpeechDetector(
             sileroVadModelConfig = SileroVadModelConfig(
                 model = modelFile.absolutePath,
                 threshold = THRESHOLD,
-                minSilenceDuration = MIN_SILENCE_SECONDS,
+                minSilenceDuration = minSilenceSeconds,
                 minSpeechDuration = MIN_SPEECH_SECONDS,
                 windowSize = WINDOW_SAMPLES,
                 maxSpeechDuration = maxSpeechSeconds,

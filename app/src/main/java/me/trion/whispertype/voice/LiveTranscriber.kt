@@ -19,7 +19,7 @@ class LiveTranscriber(
     private val onReady: () -> Unit,
     private val onError: (String) -> Unit,
     private val onFinished: () -> Unit,
-) {
+) : DictationStream {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "WhisperType-Live").apply { priority = Thread.MAX_PRIORITY } }
     @Volatile private var cancelled = false
     @Volatile private var failed = false
@@ -28,7 +28,7 @@ class LiveTranscriber(
     private var lastText = ""
 
     /** Called on the recorder thread; [pcm] is reused by the caller, so it is copied. */
-    fun accept(pcm: ByteArray, length: Int) {
+    override fun accept(pcm: ByteArray, length: Int) {
         if (cancelled || failed) return
         val samples = FloatArray(length / 2) { i ->
             val lo = pcm[i * 2].toInt() and 0xFF
@@ -39,7 +39,7 @@ class LiveTranscriber(
     }
 
     /** Stop listening: decode what is left and lock in the last phrase. */
-    fun finish() {
+    override fun finish() {
         worker.execute {
             if (!cancelled && !failed) {
                 runEngine { engine, stream ->
@@ -54,7 +54,7 @@ class LiveTranscriber(
     }
 
     /** Abandon the session; nothing more is reported. */
-    fun cancel() {
+    override fun cancel() {
         cancelled = true
         worker.execute { releaseStream() }
         worker.shutdown()
