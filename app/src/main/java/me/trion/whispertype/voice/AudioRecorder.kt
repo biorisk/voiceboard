@@ -77,7 +77,7 @@ class AudioRecorder {
             null
         } else if (vadModel != null && vadModel.isFile) {
             try {
-                VadSegmentHandoff.forModel(vadModel, maxSegmentMs, SAMPLE_RATE, deliverEachPause = true, deliver = deliver)
+                VadSegmentHandoff.forModel(vadModel, maxSegmentMs, SAMPLE_RATE, deliver)
             } catch (e: Throwable) {
                 Log.e(TAG, "VAD unavailable, using fixed segments", e)
                 PcmSegmentHandoff(maxSegmentMs, deliver)

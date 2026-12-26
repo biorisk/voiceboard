@@ -58,22 +58,6 @@ class VadSegmentHandoffTest {
     ) = VadSegmentHandoff(detector, maxSegmentMs, 16_000) { pcm, boundary -> out += pcm to boundary }
 
     @Test
-    fun `each pause delivery hands over a segment without waiting for stop`() {
-        val detector = FakeDetector().apply { segments.add(floatArrayOf(0f, 0.5f, -0.5f)) }
-        val out = mutableListOf<Pair<ByteArray, SegmentBoundary>>()
-        val handoff = VadSegmentHandoff(detector, 28_000, 16_000, deliverEachPause = true) { pcm, boundary ->
-            out += pcm to boundary
-        }
-
-        handoff.append(ByteArray(320), 0, 320)
-
-        assertEquals(1, out.size)
-        assertEquals(SegmentBoundary.Pause, out[0].second)
-        handoff.finish()
-        assertEquals(1, out.size)
-    }
-
-    @Test
     fun `delivers the detected segment as PCM16 at stop`() {
         val detector = FakeDetector().apply {
             segments.add(floatArrayOf(0f, 0.5f, -0.5f))

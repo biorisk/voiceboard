@@ -13,8 +13,6 @@ class VadSegmentHandoff(
     private val detector: SpeechDetector,
     maxSegmentMs: Long,
     private val sampleRate: Int = 16_000,
-    /** Deliver every speech segment at once instead of packing several into one part. */
-    private val deliverEachPause: Boolean = false,
     private val deliver: (ByteArray, SegmentBoundary) -> Unit,
 ) : SegmentHandoff {
     private val maxSamples = maxSegmentMs * sampleRate / 1000L
@@ -81,7 +79,6 @@ class VadSegmentHandoff(
             planner.add(toPcm16(withContext(speech, start)), lastCutWasPause)
             // Silero can end a segment on its own speech cap, not on a pause.
             lastCutWasPause = natural && speech.size < maxSamples - sampleRate
-            if (deliverEachPause) planner.finish(lastCutWasPause)
             samplesSinceCut = 0
         }
     }
@@ -155,7 +152,6 @@ class VadSegmentHandoff(
             modelFile: File,
             maxSegmentMs: Long,
             sampleRate: Int = 16_000,
-            deliverEachPause: Boolean = false,
             deliver: (ByteArray, SegmentBoundary) -> Unit,
         ): VadSegmentHandoff = VadSegmentHandoff(
             detector = SileroSpeechDetector(
@@ -165,7 +161,6 @@ class VadSegmentHandoff(
             ),
             maxSegmentMs = maxSegmentMs,
             sampleRate = sampleRate,
-            deliverEachPause = deliverEachPause,
             deliver = deliver,
         )
     }

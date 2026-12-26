@@ -1297,7 +1297,7 @@ class KeyboardController(
             startLive()
             return
         }
-        val session = RecordingSession(scope, asr) { typeFinishedParts(it) }
+        val session = RecordingSession(scope, asr)
         activeRecording = session
         recorder.onSegmentFile = session::offer
         recorder.onError = { message ->
@@ -1472,17 +1472,17 @@ class KeyboardController(
         session.close()
         transcribeJob = scope.launch {
             session.worker.join()
+            val text = session.transcript()
             val failure = session.failure
             withContext(Dispatchers.Main) {
                 if (activeRecording !== session || session.cancelled) return@withContext
                 activeRecording = null
                 transcribeJob = null
                 isTranscribing = false
-                val text = session.untypedText()
                 when {
                     text.isNotEmpty() -> {
                         // Copied instead of typed (field changed): keep that notice instead of "Ready".
-                        if (!commitDictation(text, session.lastTyped, session.untypedFollowsPause())) return@withContext
+                        if (!commitDictation(text)) return@withContext
                         if (failure != null) {
                             setStatus(
                                 context.getString(R.string.status_partial_transcription, failure),
@@ -1495,11 +1495,6 @@ class KeyboardController(
                         refreshSuggestions()
                     }
                     failure != null -> setStatus(failure, warning = false, showStatus = true)
-                    session.lastTyped != null -> {
-                        dictationField = null
-                        refreshReadyStatus()
-                        refreshSuggestions()
-                    }
                     else -> setStatus(context.getString(R.string.error_no_audio), warning = false, showStatus = true)
                 }
             }
@@ -1528,30 +1523,10 @@ class KeyboardController(
     }
 
     /**
-     * Types what has been decoded so far while the mic stays on. If the field
-     * changed, listening stops and the rest is handled like any finished dictation.
-     */
-    private fun typeFinishedParts(session: RecordingSession) {
-        // After the mic is tapped off, the final step types whatever is left.
-        if (activeRecording !== session || session.cancelled || !isListening) return
-        if (inputConnectionProvider() == null || dictationFieldChanged()) {
-            stopAndTranscribe()
-            return
-        }
-        val text = session.untypedText()
-        if (text.isEmpty()) return
-        val field = dictationField
-        commitDictation(text, session.lastTyped, session.untypedFollowsPause())
-        dictationField = field
-        session.markTyped(text)
-    }
-
-    /**
      * Types the transcript into the dictation's field. Returns false when the
      * field changed (or there is none) and the text went to the clipboard.
-     * [previous] is the part of this dictation typed before, if any.
      */
-    private fun commitDictation(text: String, previous: String? = null, afterPause: Boolean = true): Boolean {
+    private fun commitDictation(text: String): Boolean {
         var out = text.trim()
         if (out.isEmpty()) return true
         val ic = inputConnectionProvider()
@@ -1567,13 +1542,7 @@ class KeyboardController(
             out = TypingRules.matchDictationCase(out, textBefore, fieldVariation())
         }
         val before = textBefore.takeLast(1)
-        if (previous != null) {
-            // Later parts are spaced the way joined parts are, whatever the auto-space setting.
-            val joined = joinTranscriptSegments(
-                listOf(TranscriptPart(previous, true), TranscriptPart(out, afterPause)),
-            )
-            if (joined.removePrefix(previous.trim()).startsWith(" ") && before.isNotBlank()) out = " $out"
-        } else if (prefs.autoSpace && before.isNotEmpty()) {
+        if (prefs.autoSpace && before.isNotEmpty()) {
             val ch = before[before.length - 1]
             if (!ch.isWhitespace() && ch != '\n') {
                 out = " $out"
@@ -2056,12 +2025,7 @@ class KeyboardController(
 private class RecordingSession(
     scope: CoroutineScope,
     private val asr: LocalAsrEngine,
-    private val onPart: (RecordingSession) -> Unit,
 ) {
-    private var typedParts = 0
-    /** The last text typed from this dictation; null until something is. */
-    @Volatile var lastTyped: String? = null
-        private set
     private val queue = Channel<SegmentFile>(Channel.UNLIMITED)
     private val queuedFiles = Collections.synchronizedSet(mutableSetOf<File>())
     private val texts = mutableListOf<TranscriptPart>()
@@ -2080,8 +2044,7 @@ private class RecordingSession(
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     when (result) {
                         is LocalAsrEngine.Result.Success -> if (result.text.isNotBlank()) {
-                            synchronized(texts) { texts += TranscriptPart(result.text, segment.startsAfterPause) }
-                            withContext(Dispatchers.Main) { onPart(this@RecordingSession) }
+                            texts += TranscriptPart(result.text, segment.startsAfterPause)
                         }
                         is LocalAsrEngine.Result.Error -> if (result.message != "No speech detected" && failure == null) {
                             failure = result.message
@@ -2123,14 +2086,7 @@ private class RecordingSession(
         if (failure == null) failure = message
     }
 
-    fun untypedText(): String = synchronized(texts) { joinTranscriptSegments(texts.drop(typedParts)) }
-
-    fun untypedFollowsPause(): Boolean = synchronized(texts) { texts.getOrNull(typedParts)?.startsAfterPause ?: true }
-
-    fun markTyped(text: String) {
-        synchronized(texts) { typedParts = texts.size }
-        lastTyped = text
-    }
+    fun transcript(): String = joinTranscriptSegments(texts)
 
     private fun deleteTracked(file: File) {
         queuedFiles.remove(file)
