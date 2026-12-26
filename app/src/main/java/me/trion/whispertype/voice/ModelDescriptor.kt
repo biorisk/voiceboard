@@ -104,7 +104,7 @@ data class ModelSpec(
 const val MIN_SEGMENT_MS = 5_000L
 const val MAX_SEGMENT_MS = 60_000L
 const val CANARY_MAX_SEGMENT_MS = 30_000L
-const val COHERE_MAX_SEGMENT_MS = 30_000L
+const val COHERE_MAX_SEGMENT_MS = 35_000L
 
 fun defaultMaxSegmentMs(layout: ModelLayout): Long = when (layout) {
     is ModelLayout.Whisper -> 28_000L
@@ -127,7 +127,7 @@ fun validateMaxSegmentMs(value: Long, layout: ModelLayout): Long {
         "Canary maxSegmentMs must stay under 40000"
     }
     if (layout is ModelLayout.CohereTranscribe) require(value <= COHERE_MAX_SEGMENT_MS) {
-        "Cohere Transcribe maxSegmentMs must not exceed 30000"
+        "Cohere Transcribe maxSegmentMs must not exceed 35000"
     }
     return value
 }

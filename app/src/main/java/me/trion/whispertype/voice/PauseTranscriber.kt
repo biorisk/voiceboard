@@ -14,12 +14,15 @@ import java.util.concurrent.ExecutorService
  *   and the next words start a new one.
  *
  * [shortPauseMs] is the detector's own minimum silence.
+ *
+ * A text can be any length. Audio longer than the model takes at once
+ * ([maxClipMs]) is split at quiet points and the pieces are joined.
  */
 class PauseTranscriber(
     private val detector: SpeechDetector,
     private val shortPauseMs: Long,
     private val longPauseMs: Long,
-    private val maxStreamMs: Long,
+    private val maxClipMs: Long,
     private val transcribe: (FloatArray) -> String,
     private val worker: Executor,
     private val onText: (text: String, final: Boolean) -> Unit,
@@ -46,6 +49,9 @@ class PauseTranscriber(
     private var decodedKey: Pair<Int, Int>? = null
     private var decodedText = ""
     private var streamId = 0
+    // Used on the worker only: texts of the full clips of one stream. Their audio no longer changes.
+    private var clipStream = -1
+    private val clipTexts = mutableListOf<String>()
 
     @Synchronized
     override fun accept(pcm: ByteArray, length: Int) {
@@ -73,12 +79,7 @@ class PauseTranscriber(
         val longPause = utteranceEnd > 0 && !speaking &&
             quiet >= (longPauseMs - shortPauseMs) * sampleRate / 1000
         when {
-            longPause -> closeStream(size)
-            // Too long for the model: cut at the last pause if there was one.
-            size >= maxStreamMs * sampleRate / 1000 -> {
-                if (utteranceEnd == 0) detector.reset()
-                closeStream(if (utteranceEnd > 0) utteranceEnd else size)
-            }
+            longPause -> closeStream()
             ended -> decodePartial()
             // Nothing said yet: keep only enough lead-in for a soft first syllable.
             utteranceEnd == 0 && !speaking && size > sampleRate -> drop(size - sampleRate)
@@ -105,7 +106,7 @@ class PauseTranscriber(
             detector.pop()
             tail = true
         }
-        if (tail || utteranceEnd > 0) closeStream(size)
+        if (tail || utteranceEnd > 0) closeStream()
         detector.release()
         worker.execute { if (!cancelled) onFinished() }
         (worker as? ExecutorService)?.shutdown()
@@ -140,35 +141,67 @@ class PauseTranscriber(
         val number = ++newestPartial
         worker.execute {
             if (cancelled || at != epoch || number != newestPartial) return@execute
-            val text = decode(samples) ?: return@execute
+            val text = decode(samples, id) ?: return@execute
             decodedKey = id to end
             decodedText = text
             if (!cancelled && at == epoch && text.isNotEmpty()) onText(text, false)
         }
     }
 
-    /** Locks in the first [length] samples as one text and starts a new stream with the rest. */
-    private fun closeStream(length: Int) {
-        val samples = audio.copyOf(length)
+    /** Locks in the stream as one text and starts a new one. */
+    private fun closeStream() {
+        val samples = audio.copyOf(size)
         val id = streamId++
         // Silence after the last utterance adds nothing: the same key means the same words.
-        val end = if (utteranceEnd > 0 && quiet > 0 || length == utteranceEnd) utteranceEnd else -1
+        val end = if (utteranceEnd > 0 && quiet > 0 || size == utteranceEnd) utteranceEnd else -1
         val at = epoch
         newestPartial++
-        drop(length)
+        drop(size)
         utteranceEnd = 0
         quiet = 0
         worker.execute {
             if (cancelled || at != epoch) return@execute
-            val text = if (decodedKey == id to end) decodedText else decode(samples) ?: return@execute
+            val text = if (decodedKey == id to end) decodedText else decode(samples, id) ?: return@execute
             if (!cancelled && at == epoch) onText(text, true)
         }
     }
 
-    private fun decode(samples: FloatArray): String? = try {
-        transcribe(samples).trim()
+    private fun decode(samples: FloatArray, id: Int): String? = try {
+        if (id != clipStream) {
+            clipStream = id
+            clipTexts.clear()
+        }
+        val limit = (maxClipMs * sampleRate / 1000).toInt()
+        var from = 0
+        var clip = 0
+        while (samples.size - from > limit) {
+            val cut = quietCut(samples, from, limit)
+            if (clip == clipTexts.size) clipTexts += transcribe(samples.copyOfRange(from, cut)).trim()
+            from = cut
+            clip++
+        }
+        val last = transcribe(if (from == 0) samples else samples.copyOfRange(from, samples.size)).trim()
+        joinTranscriptSegments(clipTexts.take(clip) + last)
     } catch (e: Exception) {
         if (!cancelled) onError(e.message ?: "Transcription failed")
         null
+    }
+
+    /** The middle of the quietest 100 ms in the last seventh of the clip that starts at [from]. */
+    private fun quietCut(samples: FloatArray, from: Int, limit: Int): Int {
+        val window = maxOf(1, limit / 350)
+        var cut = from + limit
+        var quietest = Double.MAX_VALUE
+        var start = from + limit - limit / 7
+        while (start + window <= from + limit) {
+            var energy = 0.0
+            for (i in start until start + window) energy += samples[i].toDouble() * samples[i]
+            if (energy < quietest) {
+                quietest = energy
+                cut = start + (window + 1) / 2
+            }
+            start += window
+        }
+        return cut
     }
 }

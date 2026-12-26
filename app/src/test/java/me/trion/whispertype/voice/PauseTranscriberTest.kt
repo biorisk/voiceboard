@@ -23,7 +23,7 @@ class PauseTranscriberTest {
     private val texts = mutableListOf<Pair<String, Boolean>>()
     private var decodes = 0
     private val transcriber = PauseTranscriber(
-        detector, shortPauseMs = 300, longPauseMs = 900, maxStreamMs = 30_000,
+        detector, shortPauseMs = 300, longPauseMs = 900, maxClipMs = 3_000,
         transcribe = { "text ${++decodes}" }, worker = Executor { it.run() },
         onText = { text, final -> texts += text to final }, onError = {}, onFinished = {},
     )
@@ -62,6 +62,15 @@ class PauseTranscriberTest {
         feed(5)
         transcriber.finish()
         assertEquals(listOf("text 1" to true), texts)
+    }
+
+    @Test
+    fun `speech longer than one clip stays one text and is not locked in early`() {
+        detector.speech = true
+        feed(70)
+        assertEquals(emptyList<Pair<String, Boolean>>(), texts)
+        transcriber.finish()
+        assertEquals(listOf("text 1 text 2 text 3" to true), texts)
     }
 
     @Test

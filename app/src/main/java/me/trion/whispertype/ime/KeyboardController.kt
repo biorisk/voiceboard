@@ -1420,15 +1420,15 @@ class KeyboardController(
     private fun pauseTranscriber(vadModel: java.io.File, callbacks: LiveCallbacks): PauseTranscriber {
         val short = prefs.shortPauseMs.toLong()
         val long = prefs.longPauseMs.toLong().coerceAtLeast(short)
-        val maxStreamMs = asr.currentMaxSegmentMs()
+        val maxClipMs = asr.currentMaxSegmentMs()
         val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
         // Load now, so the first pause doesn't wait for it.
         worker.execute { asr.ensureLoaded()?.let(callbacks.onError) }
         return PauseTranscriber(
-            detector = SileroSpeechDetector(vadModel, maxStreamMs / 1000f - 1f, minSilenceSeconds = short / 1000f),
+            detector = SileroSpeechDetector(vadModel, maxClipMs / 1000f - 1f, minSilenceSeconds = short / 1000f),
             shortPauseMs = short,
             longPauseMs = long,
-            maxStreamMs = maxStreamMs,
+            maxClipMs = maxClipMs,
             transcribe = { asr.transcribeSamples(it) },
             worker = worker,
             onText = callbacks.onText,
