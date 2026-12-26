@@ -113,4 +113,6 @@
     <string name="confirm_clear_learned">Delete every word the keyboard has learned from your typing?</string>
     <string name="cleared_learned">Learned words cleared</string>
     <string name="pref_autofill">Password manager suggestions (e.g. Bitwarden)</string>
+    <string name="status_paused">Paused: say \"Gemini resume\"</string>
+    <string name="voice_help">Tap to close.\n\nSay each command by itself, with a pause before and after.\n\nSymbols: at, hash, dollar, percent, caret, ampersand, asterisk, underscore, plus, minus, equals, less than, greater than, pipe, tilde, backtick, slash, backslash, arrow, open/close brace, open/close bracket, double quote, single quote\n\nPunctuation: period, comma, colon, semicolon, question mark, exclamation point, dash, quote, open/close paren\n\nLines: new line, enter\n\nEditing: space, backspace, left, right, up, down (each may take a number), home, end, undo, select all, copy, cut, paste\n\nAfter \"Gemini\": pause, resume, clear, quit transcription, help</string>
 </resources>

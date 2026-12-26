@@ -108,6 +108,15 @@ class PauseTranscriberTest {
     }
 
     @Test
+    fun `the trigger word, a short pause, then its command`() {
+        replies.addAll(listOf("Gemini.", "Gemini, pause."))
+        say()
+        say()
+        assertEquals(listOf<VoiceCommand>(VoiceCommand.Pause), commands)
+        assertEquals("" to true, texts.last())
+    }
+
+    @Test
     fun `silence alone is never transcribed`() {
         feed(50)
         transcriber.finish()

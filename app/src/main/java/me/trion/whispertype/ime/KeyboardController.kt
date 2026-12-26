@@ -197,7 +197,7 @@ class KeyboardController(
     private var lastSuggestions: List<SuggestionItem> = emptyList()
 
     private enum class ShiftState { OFF, ONCE, LOCKED }
-    private enum class Panel { NONE, EMOJI, CLIPBOARD }
+    private enum class Panel { NONE, EMOJI, CLIPBOARD, HELP }
     private enum class EmojiPanelMode { BROWSE, SEARCH }
 
     init {
@@ -419,6 +419,7 @@ class KeyboardController(
         when (panel) {
             Panel.EMOJI -> showEmojiPanel()
             Panel.CLIPBOARD -> showClipboardPanel()
+            Panel.HELP -> showHelpPanel()
             Panel.NONE -> panelHost.removeAllViews()
         }
     }
@@ -1393,6 +1394,7 @@ class KeyboardController(
         )
         voiceBlocks.clear()
         joinNext = false
+        voicePaused = false
         session = if (vadModel == null) {
             LiveTranscriber(asr, callbacks.onText, callbacks.onReady, callbacks.onError, callbacks.onFinished)
         } else {
@@ -1455,7 +1457,44 @@ class KeyboardController(
     /** A symbol was just typed by voice: the next words join it without a space. */
     private var joinNext = false
 
+    /** Set by "pause": what is said is dropped until "resume". */
+    private var voicePaused = false
+
+    /** What "clear" removed, and from which field, for "undo". */
+    private var cleared: Pair<String?, String>? = null
+
+    private fun clearField(ic: InputConnection) {
+        val before = ic.getTextBeforeCursor(MAX_CLEAR_CHARS, 0)?.toString().orEmpty()
+        val selected = ic.getSelectedText(0)?.toString().orEmpty()
+        val after = ic.getTextAfterCursor(MAX_CLEAR_CHARS, 0)?.toString().orEmpty()
+        val all = before + selected + after
+        if (all.isEmpty()) return
+        ic.beginBatchEdit()
+        if (selected.isNotEmpty()) ic.commitText("", 1)
+        ic.deleteSurroundingText(before.length, after.length)
+        ic.endBatchEdit()
+        cleared = currentFieldKey() to all
+        voiceBlocks.clear()
+    }
+
+    private fun showHelpPanel() {
+        panelHost.removeAllViews()
+        val pad = (8 * context.resources.displayMetrics.density).toInt()
+        val help = TextView(context).apply {
+            text = context.getString(R.string.voice_help)
+            setTextColor(ContextCompat.getColor(context, R.color.key_text))
+            textSize = 13f
+            setPadding(pad, pad, pad, pad)
+            setOnClickListener {
+                closePanel()
+                rebuildKeys()
+            }
+        }
+        panelHost.addView(android.widget.ScrollView(context).apply { addView(help) })
+    }
+
     private fun runVoiceCommand(command: VoiceCommand) {
+        if (voicePaused && command !in listOf(VoiceCommand.Resume, VoiceCommand.Quit, VoiceCommand.Help)) return
         val ic = inputConnectionProvider() ?: return
         finishLivePhrase()
         var join = false
@@ -1478,6 +1517,21 @@ class KeyboardController(
             VoiceCommand.NewLine -> typeVoiceBlock(ic, "\n")
             VoiceCommand.Space -> typeVoiceBlock(ic, " ")
             VoiceCommand.Enter -> pressEnter(ic)
+            VoiceCommand.Pause -> {
+                voicePaused = true
+                setStatus(context.getString(R.string.status_paused), warning = false, showStatus = true)
+            }
+            VoiceCommand.Resume -> {
+                voicePaused = false
+                if (isListening) setStatus(context.getString(R.string.status_listening), warning = false, showStatus = true)
+            }
+            VoiceCommand.Quit -> stopAndTranscribe()
+            VoiceCommand.Help -> {
+                closePanel()
+                panel = Panel.HELP
+                rebuildKeys()
+            }
+            VoiceCommand.Clear -> clearField(ic)
             is VoiceCommand.Edit -> ic.performContextMenuAction(
                 when (command.action) {
                     VoiceCommand.Action.SELECT_ALL -> android.R.id.selectAll
@@ -1488,6 +1542,11 @@ class KeyboardController(
             )
             VoiceCommand.Undo -> {
                 val last = voiceBlocks.removeLastOrNull()
+                val removed = cleared
+                if (last == null && removed != null && removed.first == currentFieldKey()) {
+                    ic.commitText(removed.second, 1)
+                    cleared = null
+                }
                 // Only what is still right before the cursor, so nothing else is deleted.
                 if (last != null && ic.getTextBeforeCursor(last.length, 0)?.toString() == last) {
                     ic.deleteSurroundingText(last.length, 0)
@@ -1531,6 +1590,7 @@ class KeyboardController(
 
     /** Shows the live phrase as composing text; a final phrase is committed. */
     private fun onLiveText(text: String, final: Boolean) {
+        if (voicePaused) return
         val ic = inputConnectionProvider() ?: return
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
@@ -2137,6 +2197,7 @@ class KeyboardController(
         const val SLIDE_KEYS = 0.5f
         const val MAX_SUGGESTIONS = 3
         const val SEARCH_PANEL_HEIGHT_DP = 112
+        const val MAX_CLEAR_CHARS = 100_000
         const val BROWSE_PANEL_HEIGHT_DP = 162
     }
 

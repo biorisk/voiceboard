@@ -57,6 +57,8 @@ class PauseTranscriber(
     private var streamId = 0
     /** Audio before this position has been taken by a command. */
     private var taken = 0L
+    /** Where a trigger word said by itself began, while its command may still follow. */
+    private var triggerAt: Long? = null
     /** The last text transcribed, reused when the same words are asked for again. */
     private var decodedKey: Pair<Long, Long>? = null
     private var decodedText = ""
@@ -170,13 +172,26 @@ class PauseTranscriber(
         val number = ++newestPartial
         worker.execute {
             if (cancelled || at != epoch) return@execute
+            val trigger = triggerAt?.takeIf { it >= maxOf(start, taken) }
+            triggerAt = null
             if (short) {
-                val alone = transcribed(samples, start, maxOf(from, taken), end) ?: return@execute
-                val command = VoiceCommands.match(alone)
+                var begins = from
+                var command: VoiceCommand? = null
+                if (trigger != null) {
+                    // The trigger word, a pause, then the command.
+                    val both = transcribed(samples, start, trigger, end) ?: return@execute
+                    command = VoiceCommands.match(both)
+                    if (command != null) begins = trigger
+                }
+                if (command == null) {
+                    val alone = transcribed(samples, start, maxOf(from, taken), end) ?: return@execute
+                    command = VoiceCommands.match(alone)
+                    if (command == null && VoiceCommands.isTrigger(alone)) triggerAt = maxOf(from, taken)
+                }
                 if (command != null) {
                     // What was said before the command is final before the command does anything.
                     val begin = maxOf(start, taken)
-                    val before = if (from > begin) transcribed(samples, start, begin, from) ?: return@execute else ""
+                    val before = if (begins > begin) transcribed(samples, start, begin, begins) ?: return@execute else ""
                     taken = end
                     if (cancelled || at != epoch) return@execute
                     onText(before.trimEnd(',', '.', ';', ' '), true)

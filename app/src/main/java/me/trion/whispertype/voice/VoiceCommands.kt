@@ -22,6 +22,20 @@ sealed class VoiceCommand {
 
     enum class Action { SELECT_ALL, COPY, CUT, PASTE }
 
+    // These need the trigger word first.
+    /** Dictation and bare commands are ignored until [Resume]. */
+    object Pause : VoiceCommand()
+
+    object Resume : VoiceCommand()
+
+    /** Turns the microphone off. */
+    object Quit : VoiceCommand()
+
+    object Help : VoiceCommand()
+
+    /** Empties the text field; [Undo] brings the text back. */
+    object Clear : VoiceCommand()
+
     data class Press(val key: Key, val count: Int = 1) : VoiceCommand()
 
     enum class Key { BACKSPACE, LEFT, RIGHT, UP, DOWN, HOME, END }
@@ -89,12 +103,38 @@ object VoiceCommands {
     )
     private val tens = listOf("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
 
+    /** The trigger word, and how the recognizer tends to mishear it. */
+    private val triggers = listOf(
+        "gemini", "jim and i", "gem and i", "jimm and i", "jemini", "jiminy", "gym and i", "jamai",
+        "general 9", "joe and i", "geminite", "joanite", "geminique", "jubibnai", "jumanite",
+    )
+
+    private val triggered = mapOf(
+        "pause" to VoiceCommand.Pause,
+        "paws" to VoiceCommand.Pause,
+        "resume" to VoiceCommand.Resume,
+        "were zoomed" to VoiceCommand.Resume,
+        "quit transcription" to VoiceCommand.Quit,
+        "quit transcribing" to VoiceCommand.Quit,
+        "quit the transcription" to VoiceCommand.Quit,
+        "help" to VoiceCommand.Help,
+        "clear" to VoiceCommand.Clear,
+    )
+
+    private fun words(text: String) = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+
+    /** [text] is the trigger word and nothing else: the command may follow a pause. */
+    fun isTrigger(text: String): Boolean = words(text).joinToString(" ") in triggers
+
     /** The command that [text], a whole utterance, is; null for dictation. */
     fun match(text: String): VoiceCommand? {
-        val words = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        val words = words(text)
         if (words.isEmpty()) return written(text.trim())
         val said = words.joinToString(" ")
         phrases[said]?.let { return it }
+        for (trigger in triggers) {
+            if (said.startsWith("$trigger ")) triggered[said.removePrefix("$trigger ")]?.let { return it }
+        }
         counted[said]?.let { return VoiceCommand.Press(it) }
         for ((phrase, key) in counted) {
             if (!said.startsWith("$phrase ")) continue

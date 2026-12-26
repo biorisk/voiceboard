@@ -25,6 +25,18 @@ class VoiceCommandsTest {
     }
 
     @Test
+    fun `some commands need the trigger word, however it is heard`() {
+        assertEquals(VoiceCommand.Pause, VoiceCommands.match("Gemini, pause."))
+        assertEquals(VoiceCommand.Resume, VoiceCommands.match("Jim and I resume"))
+        assertEquals(VoiceCommand.Quit, VoiceCommands.match("Gemini quit transcription."))
+        assertEquals(VoiceCommand.Help, VoiceCommands.match("Gemini help"))
+        assertEquals(VoiceCommand.Clear, VoiceCommands.match("Gemini, clear."))
+        assertNull(VoiceCommands.match("Clear."))
+        assertNull(VoiceCommands.match("Pause"))
+        assertNull(VoiceCommands.match("Gemini is a constellation"))
+    }
+
+    @Test
     fun `leaves dictation alone`() {
         assertNull(VoiceCommands.match("At the store."))
         assertNull(VoiceCommands.match("Up to you"))
