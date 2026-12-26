@@ -8,6 +8,7 @@ data class LanguageOption(
 
 object ModelCatalog {
     const val DEFAULT_ID = "base.en"
+    const val COHERE_NANO_ID = "cohere-transcribe-2-nano"
     const val IMPORT_ID = "import"
     const val LEGACY_FOLDER = "whisper_small_int8"
     const val AUTO_LANGUAGE = ""
@@ -108,6 +109,7 @@ object ModelCatalog {
             license = "CC-BY-4.0",
             revision = "9077164e0d3dd1d5353743e89ceaa1d3a770838c",
         ),
+        cohereNano(),
         )
     }
 
@@ -177,6 +179,41 @@ object ModelCatalog {
         ),
     )
 
+
+    /**
+     * Cohere Transcribe 2 Nano with 4-bit weights, in sherpa-onnx's two-graph
+     * layout. A third-party repackaging, pinned by commit, size and SHA-256:
+     * sherpa's own int8 export does not load in the sherpa-onnx this app uses.
+     */
+    private fun cohereNano(): ModelSpec {
+        val revision = "ce314e84b6375d25219ad377a70b16bfa87210be"
+        val cohereBase = "https://huggingface.co/douinc/cohere-transcribe-2.0-nano-sherpa-onnx-compact/resolve/$revision"
+        return ModelSpec(
+            id = COHERE_NANO_ID,
+            title = "Cohere Transcribe 2 Nano",
+            approxSizeMb = 480,
+            layout = ModelLayout.CohereTranscribe(
+                encoder = "encoder.onnx",
+                decoder = "decoder.onnx",
+                tokens = "tokens.txt",
+            ),
+            languagePolicy = LanguagePolicy.Selectable(
+                listOf("en", "ar", "de", "el", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"),
+                defaultCode = "en",
+            ),
+            artifacts = listOf(
+                ModelArtifact("encoder.onnx", "$cohereBase/encoder.onnx", 378953L, "fe9533c8ca1751a387f953dee23630b93af3a4200753e8c9adc024fb8d13f8c2"),
+                ModelArtifact("encoder.onnx.data", "$cohereBase/encoder.onnx.data", 375134208L, "11578f6b291907a062353bdd0fdfb96d68bf12283b007d9638e5fbd0ae24d984"),
+                ModelArtifact("decoder.onnx", "$cohereBase/decoder.onnx", 362558L, "761befa0e417423e3a57e5d7f04a6f9135779abc949ee8009e5973c5dababb5a"),
+                ModelArtifact("decoder.onnx.data", "$cohereBase/decoder.onnx.data", 103862272L, "d920308c540eda9bbd5b704ceb0abfc4bc89c8621c86903418baf24c3a786369"),
+                ModelArtifact("tokens.txt", "$cohereBase/tokens.txt", 207432L, "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"),
+            ),
+            description = "Accurate transcription in 14 languages, with punctuation. Large download; needs about 1 GB of memory.",
+            sourceUrl = "https://huggingface.co/douinc/cohere-transcribe-2.0-nano-sherpa-onnx-compact",
+            license = "Apache-2.0",
+            revision = revision,
+        )
+    }
 
     const val NEMOTRON_STREAMING_ID = "nemotron-streaming-en-0.6b"
 

@@ -24,6 +24,13 @@ object AsrEngineFactory {
                 tokensPath = model.file(layout.tokens).absolutePath,
                 numThreads = numThreads,
             )
+            is ModelLayout.CohereTranscribe -> SherpaCohereEngine(
+                encoderPath = model.file(layout.encoder).absolutePath,
+                decoderPath = model.file(layout.decoder).absolutePath,
+                tokensPath = model.file(layout.tokens).absolutePath,
+                numThreads = numThreads,
+                language = language,
+            )
             is ModelLayout.Canary -> SherpaCanaryEngine(
                 encoderPath = model.file(layout.encoder).absolutePath,
                 decoderPath = model.file(layout.decoder).absolutePath,

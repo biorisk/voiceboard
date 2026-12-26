@@ -70,6 +70,17 @@ class ModelCatalogTest {
         assertEquals("hi", spec.languagePolicy.effectiveLanguage("en"))
     }
 
+    @Test
+    fun `cohere nano entry pins its external weight files`() {
+        val spec = requireNotNull(ModelCatalog.byId(ModelCatalog.COHERE_NANO_ID))
+
+        assertEquals(ModelLayout.CohereTranscribe("encoder.onnx", "decoder.onnx", "tokens.txt"), spec.layout)
+        assertEquals(30_000L, spec.maxSegmentMs)
+        assertTrue(spec.artifacts.map { it.path }.containsAll(listOf("encoder.onnx.data", "decoder.onnx.data")))
+        assertTrue(spec.artifacts.all { it.sizeBytes != null && it.sha256?.length == 64 })
+        assertEquals("en", spec.languagePolicy.effectiveLanguage(""))
+    }
+
     private fun ModelSpec.requiredPathsDeclared(): Boolean =
         artifacts.map { it.path }.containsAll(layout.requiredPaths)
 

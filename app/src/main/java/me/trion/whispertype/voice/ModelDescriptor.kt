@@ -29,6 +29,18 @@ sealed class ModelLayout {
     }
 
     /**
+     * Cohere Transcribe. ONNX exports may keep weights in external data files,
+     * which are listed as artifacts but never opened by name here.
+     */
+    data class CohereTranscribe(
+        val encoder: String,
+        val decoder: String,
+        val tokens: String,
+    ) : ModelLayout() {
+        override val requiredPaths: List<String> = listOf(encoder, decoder, tokens)
+    }
+
+    /**
      * Streaming (cache-aware) transducer: decodes while the user speaks, so the
      * keyboard can show words live instead of transcribing finished recordings.
      */
@@ -92,6 +104,7 @@ data class ModelSpec(
 const val MIN_SEGMENT_MS = 5_000L
 const val MAX_SEGMENT_MS = 60_000L
 const val CANARY_MAX_SEGMENT_MS = 30_000L
+const val COHERE_MAX_SEGMENT_MS = 30_000L
 
 fun defaultMaxSegmentMs(layout: ModelLayout): Long = when (layout) {
     is ModelLayout.Whisper -> 28_000L
@@ -99,6 +112,8 @@ fun defaultMaxSegmentMs(layout: ModelLayout): Long = when (layout) {
     is ModelLayout.NemoCtc -> 45_000L
     // NVIDIA: Canary models are designed for input under 40 seconds.
     is ModelLayout.Canary -> CANARY_MAX_SEGMENT_MS
+    // The decoder has a fixed-size token cache, so long input would be cut off.
+    is ModelLayout.CohereTranscribe -> COHERE_MAX_SEGMENT_MS
     // Streaming models read the microphone continuously; segments only bound the batch fallback.
     is ModelLayout.StreamingTransducer -> MAX_SEGMENT_MS
 }
@@ -110,6 +125,9 @@ fun validateMaxSegmentMs(value: Long, layout: ModelLayout): Long {
     }
     if (layout is ModelLayout.Canary) require(value < 40_000L) {
         "Canary maxSegmentMs must stay under 40000"
+    }
+    if (layout is ModelLayout.CohereTranscribe) require(value <= COHERE_MAX_SEGMENT_MS) {
+        "Cohere Transcribe maxSegmentMs must not exceed 30000"
     }
     return value
 }

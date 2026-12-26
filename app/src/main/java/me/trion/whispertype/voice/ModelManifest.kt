@@ -32,7 +32,7 @@ object ModelManifest {
         val expectedRoles = when (backend) {
             "whisper" -> setOf("encoder", "decoder", "tokens")
             "nemo_ctc" -> setOf("model", "tokens")
-            "canary" -> setOf("encoder", "decoder", "tokens")
+            "canary", "cohere_transcribe" -> setOf("encoder", "decoder", "tokens")
             "streaming_transducer" -> setOf("encoder", "decoder", "joiner", "tokens")
             else -> throw IllegalArgumentException("Unsupported model backend: $backend")
         }
@@ -45,6 +45,9 @@ object ModelManifest {
             )
             "nemo_ctc" -> ModelLayout.NemoCtc(
                 files.requiredString("model"), files.requiredString("tokens"),
+            )
+            "cohere_transcribe" -> ModelLayout.CohereTranscribe(
+                files.requiredString("encoder"), files.requiredString("decoder"), files.requiredString("tokens"),
             )
             "canary" -> ModelLayout.Canary(
                 files.requiredString("encoder"), files.requiredString("decoder"), files.requiredString("tokens"),
@@ -112,6 +115,7 @@ object ModelManifest {
                 is ModelLayout.Whisper -> "whisper"
                 is ModelLayout.NemoCtc -> "nemo_ctc"
                 is ModelLayout.Canary -> "canary"
+                is ModelLayout.CohereTranscribe -> "cohere_transcribe"
                 is ModelLayout.StreamingTransducer -> "streaming_transducer"
             })
             .put("files", JSONObject().apply {
@@ -120,6 +124,8 @@ object ModelManifest {
                         .put("tokens", layout.tokens)
                     is ModelLayout.NemoCtc -> put("model", layout.model).put("tokens", layout.tokens)
                     is ModelLayout.Canary -> put("encoder", layout.encoder).put("decoder", layout.decoder)
+                        .put("tokens", layout.tokens)
+                    is ModelLayout.CohereTranscribe -> put("encoder", layout.encoder).put("decoder", layout.decoder)
                         .put("tokens", layout.tokens)
                     is ModelLayout.StreamingTransducer -> put("encoder", layout.encoder).put("decoder", layout.decoder)
                         .put("joiner", layout.joiner).put("tokens", layout.tokens)

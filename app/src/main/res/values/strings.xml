@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">WhisperType</string>
+    <string name="app_name">Voiceboard</string>
     <string name="ime_name">WhisperType Keyboard</string>
     <string name="subtype_en_us">English (US)</string>
     <string name="settings_title">WhisperType Settings</string>
