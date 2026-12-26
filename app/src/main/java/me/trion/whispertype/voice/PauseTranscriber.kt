@@ -17,6 +17,9 @@ import java.util.concurrent.ExecutorService
  *
  * A text can be any length. Audio longer than the model takes at once
  * ([maxClipMs]) is split at quiet points and the pieces are joined.
+ *
+ * A short utterance is also transcribed by itself. If that is a bare command
+ * ([VoiceCommands]), the text before it is locked in and [onCommand] is told.
  */
 class PauseTranscriber(
     private val detector: SpeechDetector,
@@ -28,6 +31,7 @@ class PauseTranscriber(
     private val onText: (text: String, final: Boolean) -> Unit,
     private val onError: (String) -> Unit,
     private val onFinished: () -> Unit,
+    private val onCommand: (VoiceCommand) -> Unit = {},
     private val sampleRate: Int = 16_000,
 ) : DictationStream {
     // Guarded by this: the audio of the current stream and where speech is in it.
@@ -38,6 +42,10 @@ class PauseTranscriber(
     /** Samples of silence since the last utterance ended. */
     private var quiet = 0L
     private var closed = false
+    /** Where the first sample of [audio] is, counted from the start of the session. */
+    private var origin = 0L
+    /** Speech samples of the utterances that just ended. */
+    private var spoken = 0
 
     @Volatile private var cancelled = false
     /** Counts streams started by an edit; text of an earlier one is dropped. */
@@ -45,12 +53,18 @@ class PauseTranscriber(
     /** The newest provisional decode asked for; older ones still waiting are skipped. */
     @Volatile private var newestPartial = 0
 
-    // Used on the worker only: the last provisional decode, reused if the stream ends there.
-    private var decodedKey: Pair<Int, Int>? = null
-    private var decodedText = ""
+    // Used on the worker only.
     private var streamId = 0
-    // Used on the worker only: texts of the full clips of one stream. Their audio no longer changes.
-    private var clipStream = -1
+    /** Audio before this position has been taken by a command. */
+    private var taken = 0L
+    /** The last text transcribed, reused when the same words are asked for again. */
+    private var decodedKey: Pair<Long, Long>? = null
+    private var decodedText = ""
+    /** The provisional text on screen and what it covers. */
+    private var shownKey: Pair<Long, Long>? = null
+    private var shownText = ""
+    // The full clips of one text: their audio no longer changes.
+    private var clipStart = -1L
     private val clipTexts = mutableListOf<String>()
 
     @Synchronized
@@ -61,12 +75,9 @@ class PauseTranscriber(
         }
         append(samples)
         detector.accept(samples)
-        var ended = false
-        while (detector.hasSegment()) {
-            detector.pop()
-            ended = true
-        }
+        val ended = takeSegments()
         val speaking = detector.isSpeechDetected()
+        val previousEnd = utteranceEnd
         if (ended) {
             utteranceEnd = size
             quiet = 0
@@ -79,8 +90,11 @@ class PauseTranscriber(
         val longPause = utteranceEnd > 0 && !speaking &&
             quiet >= (longPauseMs - shortPauseMs) * sampleRate / 1000
         when {
-            longPause -> closeStream()
-            ended -> decodePartial()
+            longPause -> {
+                if (ended) utteranceEnded(previousEnd, show = false)
+                closeStream()
+            }
+            ended -> utteranceEnded(previousEnd)
             // Nothing said yet: keep only enough lead-in for a soft first syllable.
             utteranceEnd == 0 && !speaking && size > sampleRate -> drop(size - sampleRate)
         }
@@ -101,12 +115,12 @@ class PauseTranscriber(
         if (closed || cancelled) return
         closed = true
         detector.flush()
-        var tail = false
-        while (detector.hasSegment()) {
-            detector.pop()
-            tail = true
+        if (takeSegments()) {
+            val previousEnd = utteranceEnd
+            utteranceEnd = size
+            utteranceEnded(previousEnd, show = false)
         }
-        if (tail || utteranceEnd > 0) closeStream()
+        if (utteranceEnd > 0) closeStream()
         detector.release()
         worker.execute { if (!cancelled) onFinished() }
         (worker as? ExecutorService)?.shutdown()
@@ -131,29 +145,62 @@ class PauseTranscriber(
     private fun drop(count: Int) {
         audio.copyInto(audio, 0, count, size)
         size -= count
+        origin += count
     }
 
-    private fun decodePartial() {
+    private fun takeSegments(): Boolean {
+        var ended = false
+        spoken = 0
+        while (detector.hasSegment()) {
+            spoken += detector.takeSegment().size
+            detector.pop()
+            ended = true
+        }
+        return ended
+    }
+
+    /** An utterance from [previousEnd] to here has ended: see if it is a command, then show the text so far. */
+    private fun utteranceEnded(previousEnd: Int, show: Boolean = true) {
         val samples = audio.copyOf(size)
-        val id = streamId
-        val end = utteranceEnd
+        val start = origin
+        val from = start + previousEnd
+        val end = start + size
+        val short = spoken <= MAX_COMMAND_MS * sampleRate / 1000
         val at = epoch
         val number = ++newestPartial
         worker.execute {
-            if (cancelled || at != epoch || number != newestPartial) return@execute
-            val text = decode(samples, id) ?: return@execute
-            decodedKey = id to end
-            decodedText = text
-            if (!cancelled && at == epoch && text.isNotEmpty()) onText(text, false)
+            if (cancelled || at != epoch) return@execute
+            if (short) {
+                val alone = transcribed(samples, start, maxOf(from, taken), end) ?: return@execute
+                val command = VoiceCommands.match(alone)
+                if (command != null) {
+                    // What was said before the command is final before the command does anything.
+                    val begin = maxOf(start, taken)
+                    val before = if (from > begin) transcribed(samples, start, begin, from) ?: return@execute else ""
+                    taken = end
+                    if (cancelled || at != epoch) return@execute
+                    onText(before.trimEnd(',', '.', ';', ' '), true)
+                    onCommand(command)
+                    return@execute
+                }
+            }
+            if (!show || number != newestPartial) return@execute
+            val text = transcribed(samples, start, maxOf(start, taken), end) ?: return@execute
+            if (!cancelled && at == epoch && text.isNotEmpty()) {
+                shownKey = maxOf(start, taken) to end
+                shownText = text
+                onText(text, false)
+            }
         }
     }
 
     /** Locks in the stream as one text and starts a new one. */
     private fun closeStream() {
         val samples = audio.copyOf(size)
-        val id = streamId++
-        // Silence after the last utterance adds nothing: the same key means the same words.
-        val end = if (utteranceEnd > 0 && quiet > 0 || size == utteranceEnd) utteranceEnd else -1
+        val start = origin
+        // Silence after the last utterance adds nothing to the words.
+        val spokenTo = start + utteranceEnd
+        val end = if (utteranceEnd > 0 && quiet > 0) spokenTo else start + size
         val at = epoch
         newestPartial++
         drop(size)
@@ -161,14 +208,29 @@ class PauseTranscriber(
         quiet = 0
         worker.execute {
             if (cancelled || at != epoch) return@execute
-            val text = if (decodedKey == id to end) decodedText else decode(samples, id) ?: return@execute
+            val begin = maxOf(start, taken)
+            // A command took everything that was said.
+            if (begin >= end) return@execute
+            val text = transcribed(samples, start, begin, end) ?: return@execute
             if (!cancelled && at == epoch) onText(text, true)
         }
     }
 
-    private fun decode(samples: FloatArray, id: Int): String? = try {
-        if (id != clipStream) {
-            clipStream = id
+    /** The text of [samples], which start at [start], from position [begin] to [end]. */
+    private fun transcribed(samples: FloatArray, start: Long, begin: Long, end: Long): String? {
+        val key = begin to end
+        if (key == decodedKey) return decodedText
+        if (key == shownKey) return shownText
+        val part = samples.copyOfRange((begin - start).toInt(), minOf(end - start, samples.size.toLong()).toInt())
+        val text = decode(part, begin) ?: return null
+        decodedKey = key
+        decodedText = text
+        return text
+    }
+
+    private fun decode(samples: FloatArray, begin: Long): String? = try {
+        if (begin != clipStart) {
+            clipStart = begin
             clipTexts.clear()
         }
         val limit = (maxClipMs * sampleRate / 1000).toInt()
@@ -185,6 +247,11 @@ class PauseTranscriber(
     } catch (e: Exception) {
         if (!cancelled) onError(e.message ?: "Transcription failed")
         null
+    }
+
+    private companion object {
+        /** Longer speech than this is never a command, so it is not transcribed by itself. */
+        const val MAX_COMMAND_MS = 3_000
     }
 
     /** The middle of the quietest 100 ms in the last seventh of the clip that starts at [from]. */

@@ -34,6 +34,7 @@ import me.trion.whispertype.settings.SettingsActivity
 import me.trion.whispertype.util.Prefs
 import me.trion.whispertype.voice.AudioRecorder
 import me.trion.whispertype.voice.LiveTranscriber
+import me.trion.whispertype.voice.VoiceCommand
 import me.trion.whispertype.voice.SileroSpeechDetector
 import me.trion.whispertype.voice.PauseTranscriber
 import me.trion.whispertype.voice.DictationStream
@@ -644,6 +645,20 @@ class KeyboardController(
         type()
     }
 
+    private fun pressEnter(ic: InputConnection) {
+        val imeOptions = editorInfoProvider()?.imeOptions ?: 0
+        val inputType = editorInfoProvider()?.inputType ?: 0
+        when (TypingRules.enterAction(imeOptions, inputType, prefs.enterNewLine)) {
+            // commitText, not a key event: chat apps can treat KEYCODE_ENTER as "send".
+            EnterAction.NEW_LINE -> ic.commitText("\n", 1)
+            EnterAction.EDITOR_ACTION -> ic.performEditorAction(imeOptions and EditorInfo.IME_MASK_ACTION)
+            EnterAction.KEY_EVENT -> {
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            }
+        }
+    }
+
     /**
      * Called before a key or suggestion changes the text, so fast typing with
      * two thumbs lands in the order the keys went down: a space still held is
@@ -652,6 +667,7 @@ class KeyboardController(
      * a swipe now would take back a character that is no longer the last one.
      */
     private fun beforeEdit() {
+        joinNext = false
         // Text still being revised is kept as shown, so a key doesn't land inside it.
         liveSession?.let {
             it.breakStream()
@@ -689,17 +705,7 @@ class KeyboardController(
             KeyType.PERIOD -> { lastSwipeWord = null; commitTyped(".") }
             KeyType.ENTER -> {
                 learnCurrentWord()
-                val imeOptions = editorInfoProvider()?.imeOptions ?: 0
-                val inputType = editorInfoProvider()?.inputType ?: 0
-                when (TypingRules.enterAction(imeOptions, inputType, prefs.enterNewLine)) {
-                    // commitText, not a key event: chat apps can treat KEYCODE_ENTER as "send".
-                    EnterAction.NEW_LINE -> ic.commitText("\n", 1)
-                    EnterAction.EDITOR_ACTION -> ic.performEditorAction(imeOptions and EditorInfo.IME_MASK_ACTION)
-                    EnterAction.KEY_EVENT -> {
-                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-                    }
-                }
+                pressEnter(ic)
                 refreshSuggestions()
             }
             KeyType.SHIFT -> {
@@ -1381,7 +1387,12 @@ class KeyboardController(
                     refreshSuggestions()
                 }
             },
+            onCommand = { command ->
+                mainHandler.post { if (liveTextOwner === session) runVoiceCommand(command) }
+            },
         )
+        voiceBlocks.clear()
+        joinNext = false
         session = if (vadModel == null) {
             LiveTranscriber(asr, callbacks.onText, callbacks.onReady, callbacks.onError, callbacks.onFinished)
         } else {
@@ -1434,7 +1445,69 @@ class KeyboardController(
             onText = callbacks.onText,
             onError = callbacks.onError,
             onFinished = callbacks.onFinished,
+            onCommand = callbacks.onCommand,
         )
+    }
+
+    /** What voice typing has typed in this session, newest last, for "undo". */
+    private val voiceBlocks = mutableListOf<String>()
+
+    /** A symbol was just typed by voice: the next words join it without a space. */
+    private var joinNext = false
+
+    private fun runVoiceCommand(command: VoiceCommand) {
+        val ic = inputConnectionProvider() ?: return
+        finishLivePhrase()
+        var join = false
+        when (command) {
+            is VoiceCommand.Symbol -> {
+                typeVoiceBlock(ic, command.text)
+                join = true
+            }
+            is VoiceCommand.Punctuation -> {
+                val before = ic.getTextBeforeCursor(8, 0)?.toString().orEmpty()
+                var cut = before.length - before.trimEnd(' ').length
+                // An ending mark takes the place of the one the model put on the last words.
+                val last = voiceBlocks.lastOrNull()
+                if (command.ends && last != null && before.trimEnd(' ').lastOrNull() in listOf('.', ',', ';') &&
+                    before.trimEnd(' ').endsWith(last.takeLast(1))
+                ) cut++
+                if (cut > 0) ic.deleteSurroundingText(cut, 0)
+                typeVoiceBlock(ic, command.text)
+            }
+            VoiceCommand.NewLine -> typeVoiceBlock(ic, "\n")
+            VoiceCommand.Space -> typeVoiceBlock(ic, " ")
+            VoiceCommand.Enter -> pressEnter(ic)
+            VoiceCommand.Undo -> {
+                val last = voiceBlocks.removeLastOrNull()
+                // Only what is still right before the cursor, so nothing else is deleted.
+                if (last != null && ic.getTextBeforeCursor(last.length, 0)?.toString() == last) {
+                    ic.deleteSurroundingText(last.length, 0)
+                }
+            }
+            is VoiceCommand.Press -> {
+                val code = when (command.key) {
+                    VoiceCommand.Key.BACKSPACE -> KeyEvent.KEYCODE_DEL
+                    VoiceCommand.Key.LEFT -> KeyEvent.KEYCODE_DPAD_LEFT
+                    VoiceCommand.Key.RIGHT -> KeyEvent.KEYCODE_DPAD_RIGHT
+                    VoiceCommand.Key.UP -> KeyEvent.KEYCODE_DPAD_UP
+                    VoiceCommand.Key.DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
+                    VoiceCommand.Key.HOME -> KeyEvent.KEYCODE_MOVE_HOME
+                    VoiceCommand.Key.END -> KeyEvent.KEYCODE_MOVE_END
+                }
+                repeat(command.count) {
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                }
+            }
+        }
+        joinNext = join
+        performHaptic()
+    }
+
+    private fun typeVoiceBlock(ic: InputConnection, text: String) {
+        ic.commitText(text, 1)
+        voiceBlocks += text
     }
 
     private fun scheduleModelRelease() {
@@ -1464,10 +1537,12 @@ class KeyboardController(
         }
         var out = if (prefs.sentenceCaps) TypingRules.matchDictationCase(trimmed, before, fieldVariation()) else trimmed
         val last = before.lastOrNull()
-        if (prefs.autoSpace && last != null && !last.isWhitespace()) out = " $out"
+        if (prefs.autoSpace && !joinNext && last != null && !last.isWhitespace()) out = " $out"
         if (final) {
             ic.commitText(out, 1)
             livePhraseStart = null
+            voiceBlocks += out
+            joinNext = false
             if (mayLearn()) out.split(Regex("\\W+")).forEach { unigramStore.learn(it) }
         } else {
             ic.setComposingText(out, 1)
@@ -2064,6 +2139,7 @@ private class LiveCallbacks(
     val onReady: () -> Unit = {},
     val onError: (String) -> Unit,
     val onFinished: () -> Unit,
+    val onCommand: (VoiceCommand) -> Unit = {},
 )
 
 private class RecordingSession(

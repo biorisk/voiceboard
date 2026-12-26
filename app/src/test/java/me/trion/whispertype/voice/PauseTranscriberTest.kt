@@ -22,10 +22,14 @@ class PauseTranscriberTest {
     private val detector = Detector()
     private val texts = mutableListOf<Pair<String, Boolean>>()
     private var decodes = 0
+    /** What the next transcriptions say; "text N" once these run out. */
+    private val replies = ArrayDeque<String>()
+    private val commands = mutableListOf<VoiceCommand>()
     private val transcriber = PauseTranscriber(
         detector, shortPauseMs = 300, longPauseMs = 900, maxClipMs = 3_000,
-        transcribe = { "text ${++decodes}" }, worker = Executor { it.run() },
+        transcribe = { decodes++; replies.removeFirstOrNull() ?: "text $decodes" }, worker = Executor { it.run() },
         onText = { text, final -> texts += text to final }, onError = {}, onFinished = {},
+        onCommand = { commands += it },
     )
 
     private fun feed(times: Int) = repeat(times) { transcriber.accept(ByteArray(3_200), 3_200) }
@@ -53,7 +57,8 @@ class PauseTranscriberTest {
     fun `speaking again before the long pause revises the whole text`() {
         say()
         say()
-        assertEquals(listOf("text 1" to false, "text 2" to false), texts)
+        // "text 2" is the second utterance alone, checked for a command.
+        assertEquals(listOf("text 1" to false, "text 3" to false), texts)
     }
 
     @Test
@@ -71,6 +76,35 @@ class PauseTranscriberTest {
         assertEquals(emptyList<Pair<String, Boolean>>(), texts)
         transcriber.finish()
         assertEquals(listOf("text 1 text 2 text 3" to true), texts)
+    }
+
+    @Test
+    fun `a command said alone runs and is not typed`() {
+        replies.add("New line.")
+        say()
+        feed(20)
+        assertEquals(listOf<VoiceCommand>(VoiceCommand.NewLine), commands)
+        assertEquals(listOf("" to true), texts)
+    }
+
+    @Test
+    fun `a command after words locks them in without their period, and later words start fresh`() {
+        replies.addAll(listOf("Hello there.", "Question mark."))
+        say()
+        say()
+        assertEquals(listOf("Hello there." to false, "Hello there" to true), texts)
+        assertEquals(1, commands.size)
+        say()
+        assertEquals("text 3" to false, texts.last())
+    }
+
+    @Test
+    fun `a command spoken just before stopping still runs`() {
+        replies.add("undo")
+        detector.speech = true
+        feed(5)
+        transcriber.finish()
+        assertEquals(listOf<VoiceCommand>(VoiceCommand.Undo), commands)
     }
 
     @Test
