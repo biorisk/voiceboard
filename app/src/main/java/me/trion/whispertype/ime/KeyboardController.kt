@@ -87,8 +87,25 @@ class KeyboardController(
     /** When the last letter key went down (event time), unless that touch became a swipe. */
     private var lastLetterDownAt = 0L
 
-    /** Types the space of a space bar that is still held down; null when it is not, or is already typed. */
-    private var heldSpace: (() -> Unit)? = null
+    /** A space typed by a space bar that is still held: a long press takes it back. */
+    private class HeldSpace(
+        val typed: String,
+        /** What [typed] replaced ("i" for "I ", a space for ". "). */
+        val replaced: String,
+        /** The word the space ended; learned once the space is final. */
+        val word: String?,
+        /** The text before the cursor once the space is in: [typed], and what came before it. */
+        val textAfter: String,
+        /** What the space cleared; put back with the text. */
+        val swipeWord: String?,
+        val swipeWords: List<String>,
+        val autoCapCancelled: Boolean,
+    )
+
+    private var heldSpace: HeldSpace? = null
+
+    /** A held space that is typed when it lifts, or before the next edit; null when there is none. */
+    private var waitingSpace: KeyDef? = null
 
     /** A finished swipe whose word is being decoded on [swipeWorker]. */
     private class PendingSwipe(val result: java.util.concurrent.Future<List<String>>, val uppercase: Boolean)
@@ -224,6 +241,7 @@ class KeyboardController(
     }
 
     fun onStartInput(restarting: Boolean = false) {
+        keyboardHidden = false
         autoCapCancelled = false
         lastSwipeWord = null
         // A field can turn into a password field in place (restartInput): stop
@@ -250,15 +268,18 @@ class KeyboardController(
         }
     }
 
-    fun onFinishInput() {
+    /** The keyboard was hidden; the field may still be the one in front. */
+    fun onFinishInputView() {
+        keyboardHidden = true
         // The field is going away: a swipe still decoding is dropped, not typed elsewhere.
         pendingSwipe = null
         dropSwipe()
-        heldSpace = null
+        waitingSpace = null
+        settleSpace()
         lastSwipeWord = null
-        // Leaving the field stops listening but keeps what was said. A recording
-        // is transcribed: typed if the user comes back to the same field,
-        // otherwise copied. Live dictation keeps the words already shown, and
+        // Hiding the keyboard stops listening but keeps what was said. A recording
+        // is transcribed: typed if the user is still in the field, copied if they
+        // left it (see onFinishInput). Live dictation keeps the words already shown, and
         // anything still being decoded is dropped so it can't land in another field.
         if (liveTextOwner != null) cancelCurrentRecording() else if (isListening) stopAndTranscribe()
         // Chips belong to the field that was just left.
@@ -273,6 +294,15 @@ class KeyboardController(
         closePanel()
         // Rebuilding recreates every key view; only do it when the next show needs a different layout.
         if (layoutChanged) rebuildKeys()
+    }
+
+    /**
+     * The field was left, not just the keyboard hidden: a dictation still being
+     * transcribed is copied, never typed, because another chat's message box can
+     * look the same as this field.
+     */
+    fun onFinishInput() {
+        dictationTarget.leave()
     }
 
     fun destroy() {
@@ -291,8 +321,11 @@ class KeyboardController(
         asr.release()
     }
 
-    /** The cursor moved; auto capitalization depends on the text before it. */
-    fun onSelectionChanged(selStart: Int, selEnd: Int) {
+    /**
+     * The cursor moved; auto capitalization depends on the text before it.
+     * [refreshLabels]: false while the text at the new cursor is still being read; [onTextLoaded] follows.
+     */
+    fun onSelectionChanged(selStart: Int, selEnd: Int, refreshLabels: Boolean = true) {
         if (lastSwipeWord != null) {
             if (swipeCursor == -1) {
                 // Waiting for the editor to report the cursor after the word. A swap
@@ -303,7 +336,13 @@ class KeyboardController(
                 lastSwipeWord = null
             }
         }
+        if (refreshLabels) refreshKeyLabels()
+    }
+
+    /** The text before the cursor was read: after a cursor move, or because it is not what the keys typed. */
+    fun onTextLoaded() {
         refreshKeyLabels()
+        refreshSuggestions()
     }
 
     fun onClipboardChanged() {
@@ -320,8 +359,11 @@ class KeyboardController(
         "${it.packageName}|${it.fieldId}|${it.fieldName}|${it.inputType}"
     }
 
-    /** The field a dictation was started in; null when none is running. */
-    private var dictationField: String? = null
+    /** The field the running dictation was started in. */
+    private val dictationTarget = DictationTarget()
+
+    /** The keyboard is not showing, so its field may close without a call to [onFinishInput]. */
+    private var keyboardHidden = false
 
     /** The dictation was started in a private field: its clip is marked sensitive. */
     private var dictationPrivate = false
@@ -331,8 +373,7 @@ class KeyboardController(
      * dictation started: its text must not be typed there.
      */
     private fun dictationFieldChanged(): Boolean {
-        val target = dictationField ?: return false
-        return currentFieldKey() != target
+        return dictationTarget.lost(currentFieldKey())
     }
 
     /**
@@ -570,6 +611,8 @@ class KeyboardController(
         if (mode != KeyboardLayout.Mode.LETTERS) return false
         if (shiftState != ShiftState.OFF) return true
         if (!prefs.sentenceCaps || autoCapCancelled) return false
+        // Only ordinary text gets capitals; do not read the others (a password is never copied).
+        if (fieldVariation() != FieldVariation.NORMAL) return false
         val before = inputConnectionProvider()?.getTextBeforeCursor(64, 0)?.toString() ?: ""
         return TypingRules.shouldSentenceCap(before, fieldVariation())
     }
@@ -609,9 +652,17 @@ class KeyboardController(
         }
     }
 
+    /**
+     * Space types on touch-down like the letters. A long press (the cursor
+     * bar) takes it back, unless another key was pressed in the meantime.
+     * Where it could not be taken back, the space waits for the lift: it would
+     * replace selected text, and a RAW field gets it as a key press.
+     */
     private fun bindSpace(view: View, key: KeyDef) {
         val longPress = Runnable {
-            heldSpace = null
+            if (waitingSpace == null && heldSpace == null) return@Runnable
+            waitingSpace = null
+            takeBackSpace()
             performHaptic()
             cursorVisible = !cursorVisible
             cursorBar.visibility = if (cursorVisible) View.VISIBLE else View.GONE
@@ -621,25 +672,25 @@ class KeyboardController(
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
-                    swipe?.touch?.keepAsTap()
-                    heldSpace = {
-                        v.removeCallbacks(longPress)
-                        performHaptic()
-                        onKey(key)
-                    }
+                    performHaptic()
+                    val wait = fieldVariation() == FieldVariation.RAW ||
+                        !inputConnectionProvider()?.getSelectedText(0).isNullOrEmpty()
+                    if (wait) waitingSpace = key else onKey(key)
                     v.postDelayed(longPress, 400)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(longPress)
                     v.isPressed = false
-                    typeHeldSpace()
+                    typeWaitingSpace()
+                    settleSpace()
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    heldSpace = null
                     v.removeCallbacks(longPress)
                     v.isPressed = false
+                    waitingSpace = null
+                    takeBackSpace()
                     true
                 }
                 else -> false
@@ -647,10 +698,41 @@ class KeyboardController(
         }
     }
 
-    private fun typeHeldSpace() {
-        val type = heldSpace ?: return
+    private fun typeWaitingSpace() {
+        val key = waitingSpace ?: return
+        waitingSpace = null
+        onKey(key)
+    }
+
+    /** The held space stays: learn the word it ended. */
+    private fun settleSpace() {
+        val space = heldSpace ?: return
         heldSpace = null
-        type()
+        space.word?.let { unigramStore.learn(it) }
+    }
+
+    /** Puts the text, and what the space cleared, back as it was before the held space. */
+    private fun takeBackSpace() {
+        val space = heldSpace ?: return
+        heldSpace = null
+        lastSpaceAt = 0L
+        val ic = inputConnectionProvider() ?: return
+        // The app may have changed or refused the space; never delete anything else.
+        // The text before it is compared too: it can end in a space of its own.
+        // Asking for styles reads from the app: the keyboard's own copy
+        // ([EditorTextTracker]) takes the space as typed.
+        val before = ic.getTextBeforeCursor(space.textAfter.length, InputConnection.GET_TEXT_WITH_STYLES)
+            ?.toString().orEmpty()
+        if (before.isNotEmpty() && before != space.textAfter) return
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(space.typed.length, 0)
+        if (space.replaced.isNotEmpty()) ic.commitText(space.replaced, 1)
+        ic.endBatchEdit()
+        lastSwipeWord = space.swipeWord
+        swipeAlternatives = space.swipeWords
+        autoCapCancelled = space.autoCapCancelled
+        refreshKeyLabels()
+        refreshSuggestions()
     }
 
     private fun pressEnter(ic: InputConnection) {
@@ -669,10 +751,10 @@ class KeyboardController(
 
     /**
      * Called before a key or suggestion changes the text, so fast typing with
-     * two thumbs lands in the order the keys went down: a space still held is
-     * typed (it otherwise waits for the lift, for its long press), and so is a
-     * swiped word still decoding. A letter still held stays a tap: turning into
-     * a swipe now would take back a character that is no longer the last one.
+     * two thumbs lands in the order the keys went down: a held space is typed
+     * if it was waiting, and is final, and a swiped word still decoding is
+     * typed. A letter still held stays a tap: turning into a swipe now would
+     * take back a character that is no longer the last one.
      */
     private fun beforeEdit() {
         joinNext = false
@@ -681,7 +763,8 @@ class KeyboardController(
             it.breakStream()
             if (it is PauseTranscriber) finishLivePhrase()
         }
-        typeHeldSpace()
+        typeWaitingSpace()
+        settleSpace()
         swipe?.touch?.keepAsTap()
         finishPendingSwipe()
     }
@@ -708,7 +791,7 @@ class KeyboardController(
                     refreshKeyLabels()
                 }
             }
-            KeyType.SPACE -> { lastSwipeWord = null; commitSpace() }
+            KeyType.SPACE -> commitSpace()
             KeyType.COMMA -> { lastSwipeWord = null; commitTyped(",") }
             KeyType.PERIOD -> { lastSwipeWord = null; commitTyped(".") }
             KeyType.ENTER -> {
@@ -797,7 +880,17 @@ class KeyboardController(
     private fun commitSpace() {
         val ic = inputConnectionProvider() ?: return
         val now = System.currentTimeMillis()
-        val before = ic.getTextBeforeCursor(8, 0)?.toString() ?: ""
+        val before = ic.getTextBeforeCursor(CURRENT_WORD_CONTEXT_LENGTH, 0)?.toString() ?: ""
+        val swipeWord = lastSwipeWord
+        val swipeWords = swipeAlternatives
+        lastSwipeWord = null
+        fun hold(typed: String, replaced: String, word: String?) {
+            heldSpace = HeldSpace(
+                typed, replaced, word,
+                textAfter = before.removeSuffix(replaced) + typed,
+                swipeWord, swipeWords, autoCapCancelled,
+            )
+        }
         if (prefs.doubleSpacePeriod &&
             now - lastSpaceAt < 500 &&
             TypingRules.shouldDoubleSpacePeriod(before, fieldVariation())
@@ -807,16 +900,19 @@ class KeyboardController(
             ic.commitText(". ", 1)
             ic.endBatchEdit()
             lastSpaceAt = 0L
+            hold(". ", replaced = " ", word = null)
         } else {
-            learnCurrentWord()
+            val word = TypingRules.wordToLearn(before).takeIf { it.length >= 2 && mayLearn() }
             if (TypingRules.shouldCapitalizeLoneI(before, fieldVariation(), prefs.sentenceCaps)) {
                 // "i" on its own is the pronoun: "i " becomes "I ".
                 ic.beginBatchEdit()
                 ic.deleteSurroundingText(1, 0)
                 ic.commitText("I ", 1)
                 ic.endBatchEdit()
+                hold("I ", replaced = "i", word = null)
             } else {
                 ic.commitText(" ", 1)
+                hold(" ", replaced = "", word = word)
             }
             lastSpaceAt = now
         }
@@ -1346,7 +1442,7 @@ class KeyboardController(
             return
         }
         isListening = true
-        dictationField = currentFieldKey()
+        dictationTarget.start(currentFieldKey())
         dictationPrivate = isPrivate()
         micButton?.isSelected = true
         setStatus(context.getString(R.string.status_listening), warning = false, showStatus = true)
@@ -1720,14 +1816,18 @@ class KeyboardController(
         var out = text.trim()
         if (out.isEmpty()) return true
         val ic = inputConnectionProvider()
-        if (ic == null || dictationFieldChanged()) {
-            dictationField = null
+        val readBefore = ic?.getTextBeforeCursor(64, 0)?.toString()
+        // A field that closed while the keyboard was hidden can leave a dead
+        // connection behind: it reads as null and silently drops typed text.
+        val closed = keyboardHidden && readBefore == null
+        if (ic == null || closed || dictationFieldChanged()) {
+            dictationTarget.clear()
             keepDictation(out)
             return false
         }
-        dictationField = null
+        dictationTarget.clear()
 
-        val textBefore = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        val textBefore = readBefore.orEmpty()
         if (prefs.sentenceCaps) {
             out = TypingRules.matchDictationCase(out, textBefore, fieldVariation())
         }
